@@ -10,7 +10,8 @@ jobs:
       - name: Checkout Godot
         uses: actions/checkout@v4
         with:
-          ref: '4.6' # Замени на ветку или тег твоей версии Godot (например: 4.5-stable, 4.6-stable или master)
+          repository: 'godotengine/godot'
+          ref: '4.7-stable'
 
       - name: Setup Python
         uses: actions/setup-python@v5
