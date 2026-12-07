@@ -2,16 +2,34 @@ name: Build Encrypted Windows Template
 
 on:
   workflow_dispatch:
+    inputs:
+      godot_ref:
+        description: 'Версия Godot (например: 4.7-stable, 4.7.1-stable или master)'
+        required: true
+        default: '4.7-stable'
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
+      - name: Check Encryption Key Secret
+        env:
+          KEY: ${{ secrets.SCRIPT_AES256_ENCRYPTION_KEY }}
+        run: |
+          if ([string]::IsNullOrEmpty($env:KEY)) {
+            Write-Error "Ошибка: секрет SCRIPT_AES256_ENCRYPTION_KEY не найден в настройках репозитория!"
+            exit 1
+          }
+          if ($env:KEY.Length -ne 64) {
+            Write-Error "Ошибка: ключ должен состоять ровно из 64 hex-символов (сейчас $($env:KEY.Length))!"
+            exit 1
+          }
+
       - name: Checkout Godot
         uses: actions/checkout@v4
         with:
           repository: 'godotengine/godot'
-          ref: '4.7-stable'
+          ref: ${{ github.event.inputs.godot_ref }}
 
       - name: Setup Python
         uses: actions/setup-python@v5
