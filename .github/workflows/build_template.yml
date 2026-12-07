@@ -1,4 +1,4 @@
-name: Build Encrypted Windows Template
+name: Build Encrypted Templates (Windows, macOS & iOS)
 
 on:
   workflow_dispatch:
@@ -7,21 +7,30 @@ on:
         description: 'Версия Godot (например: 4.7-stable, 4.7.1-stable или master)'
         required: true
         default: '4.7-stable'
+      build_windows:
+        description: 'Собирать для Windows?'
+        type: boolean
+        default: true
+      build_macos:
+        description: 'Собирать для macOS?'
+        type: boolean
+        default: true
+      build_ios:
+        description: 'Собирать для iOS?'
+        type: boolean
+        default: true
 
 jobs:
-  build:
+  build_windows:
+    if: ${{ github.event.inputs.build_windows }}
     runs-on: windows-latest
     steps:
       - name: Check Encryption Key Secret
         env:
           KEY: ${{ secrets.SCRIPT_AES256_ENCRYPTION_KEY }}
         run: |
-          if ([string]::IsNullOrEmpty($env:KEY)) {
-            Write-Error "Ошибка: секрет SCRIPT_AES256_ENCRYPTION_KEY не найден в настройках репозитория!"
-            exit 1
-          }
-          if ($env:KEY.Length -ne 64) {
-            Write-Error "Ошибка: ключ должен состоять ровно из 64 hex-символов (сейчас $($env:KEY.Length))!"
+          if ([string]::IsNullOrEmpty($env:KEY) -or $env:KEY.Length -ne 64) {
+            Write-Error "Ошибка: секрет SCRIPT_AES256_ENCRYPTION_KEY должен быть задан и содержать ровно 64 hex-символа!"
             exit 1
           }
 
@@ -45,8 +54,102 @@ jobs:
         run: |
           scons platform=windows target=template_release arch=x86_64 disable_path_overrides=no production=yes
 
-      - name: Upload Template
+      - name: Upload Windows Template
         uses: actions/upload-artifact@v4
         with:
           name: windows_release_template
           path: bin/godot.windows.template_release.x86_64.exe
+
+  build_macos:
+    if: ${{ github.event.inputs.build_macos }}
+    runs-on: macos-latest
+    steps:
+      - name: Check Encryption Key Secret
+        env:
+          KEY: ${{ secrets.SCRIPT_AES256_ENCRYPTION_KEY }}
+        run: |
+          if [ -z "$KEY" ] || [ ${#KEY} -ne 64 ]; then
+            echo "Ошибка: секрет SCRIPT_AES256_ENCRYPTION_KEY должен быть задан и содержать ровно 64 hex-символа!"
+            exit 1
+          fi
+
+      - name: Checkout Godot
+        uses: actions/checkout@v4
+        with:
+          repository: 'godotengine/godot'
+          ref: ${{ github.event.inputs.godot_ref }}
+
+      - name: Install Dependencies (SCons & MoltenVK)
+        run: |
+          pip3 install scons
+          brew install molten-vk
+
+      - name: Compile macOS Release Template (arm64 & x86_64)
+        env:
+          SCRIPT_AES256_ENCRYPTION_KEY: ${{ secrets.SCRIPT_AES256_ENCRYPTION_KEY }}
+        run: |
+          scons platform=macos target=template_release arch=arm64 disable_path_overrides=no production=yes
+          scons platform=macos target=template_release arch=x86_64 disable_path_overrides=no production=yes
+          lipo -create bin/godot.macos.template_release.arm64 bin/godot.macos.template_release.x86_64 -output bin/godot.macos.template_release.universal
+
+      - name: Package macOS Template ZIP
+        run: |
+          cp -r misc/dist/macos_template.app .
+          mkdir -p macos_template.app/Contents/MacOS
+          cp bin/godot.macos.template_release.universal macos_template.app/Contents/MacOS/godot_macos_release.universal
+          chmod +x macos_template.app/Contents/MacOS/godot_macos_release.universal
+          zip -r -q macos_template.zip macos_template.app
+
+      - name: Upload macOS Template
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos_release_template
+          path: macos_template.zip
+
+  build_ios:
+    if: ${{ github.event.inputs.build_ios }}
+    runs-on: macos-latest
+    steps:
+      - name: Check Encryption Key Secret
+        env:
+          KEY: ${{ secrets.SCRIPT_AES256_ENCRYPTION_KEY }}
+        run: |
+          if [ -z "$KEY" ] || [ ${#KEY} -ne 64 ]; then
+            echo "Ошибка: секрет SCRIPT_AES256_ENCRYPTION_KEY должен быть задан и содержать ровно 64 hex-символа!"
+            exit 1
+          fi
+
+      - name: Checkout Godot
+        uses: actions/checkout@v4
+        with:
+          repository: 'godotengine/godot'
+          ref: ${{ github.event.inputs.godot_ref }}
+
+      - name: Install Dependencies (SCons & MoltenVK)
+        run: |
+          pip3 install scons
+          brew install molten-vk
+
+      - name: Compile iOS Release Templates (Device & Simulator)
+        env:
+          SCRIPT_AES256_ENCRYPTION_KEY: ${{ secrets.SCRIPT_AES256_ENCRYPTION_KEY }}
+        run: |
+          scons platform=ios target=template_release arch=arm64 disable_path_overrides=no production=yes
+          scons platform=ios target=template_release arch=arm64 ios_simulator=yes disable_path_overrides=no production=yes
+          scons platform=ios target=template_release arch=x86_64 ios_simulator=yes disable_path_overrides=no production=yes
+          lipo -create bin/libgodot.ios.template_release.arm64.simulator.a bin/libgodot.ios.template_release.x86_64.simulator.a -output bin/libgodot.ios.template_release.simulator.a
+
+      - name: Package iOS Template ZIP
+        run: |
+          cp -r misc/dist/ios_xcode .
+          xcodebuild -create-xcframework \
+            -library bin/libgodot.ios.template_release.arm64.a \
+            -library bin/libgodot.ios.template_release.simulator.a \
+            -output ios_xcode/libgodot.ios.release.xcframework
+          cd ios_xcode && zip -r -q ../ios_template.zip .
+
+      - name: Upload iOS Template
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios_release_template
+          path: ios_template.zip
