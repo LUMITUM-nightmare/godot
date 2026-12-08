@@ -1,10 +1,10 @@
-name: Build Encrypted Templates (Windows, macOS & iOS)
+name: Build Encrypted Templates Fast
 
 on:
   workflow_dispatch:
     inputs:
       godot_ref:
-        description: 'Версия Godot (например: 4.7-stable, 4.7.1-stable или master)'
+        description: 'Версия Godot (например: 4.7-stable или master)'
         required: true
         default: '4.7-stable'
       build_windows:
@@ -14,11 +14,11 @@ on:
       build_macos:
         description: 'Собирать для macOS?'
         type: boolean
-        default: true
+        default: false
       build_ios:
         description: 'Собирать для iOS?'
         type: boolean
-        default: true
+        default: false
 
 jobs:
   build_windows:
@@ -45,14 +45,17 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install SCons
-        run: pip install scons
+      - name: Install SCons & Windows SDK Dependencies
+        run: |
+          pip install scons zstandard
+          python misc/scripts/install_d3d12_sdk_windows.py
+          python misc/scripts/install_accesskit.py
 
       - name: Compile Windows Release Template
         env:
           SCRIPT_AES256_ENCRYPTION_KEY: ${{ secrets.SCRIPT_AES256_ENCRYPTION_KEY }}
         run: |
-          scons platform=windows target=template_release arch=x86_64 disable_path_overrides=no production=yes
+          scons platform=windows target=template_release arch=x86_64 disable_path_overrides=no optimize=speed lto=none
 
       - name: Upload Windows Template
         uses: actions/upload-artifact@v4
@@ -79,17 +82,18 @@ jobs:
           repository: 'godotengine/godot'
           ref: ${{ github.event.inputs.godot_ref }}
 
-      - name: Install Dependencies (SCons & MoltenVK)
+      - name: Install Dependencies
         run: |
-          pip3 install scons
+          pip3 install scons zstandard
           brew install molten-vk
+          python3 misc/scripts/install_accesskit.py
 
       - name: Compile macOS Release Template (arm64 & x86_64)
         env:
           SCRIPT_AES256_ENCRYPTION_KEY: ${{ secrets.SCRIPT_AES256_ENCRYPTION_KEY }}
         run: |
-          scons platform=macos target=template_release arch=arm64 disable_path_overrides=no production=yes
-          scons platform=macos target=template_release arch=x86_64 disable_path_overrides=no production=yes
+          scons platform=macos target=template_release arch=arm64 disable_path_overrides=no optimize=speed lto=none
+          scons platform=macos target=template_release arch=x86_64 disable_path_overrides=no optimize=speed lto=none
           lipo -create bin/godot.macos.template_release.arm64 bin/godot.macos.template_release.x86_64 -output bin/godot.macos.template_release.universal
 
       - name: Package macOS Template ZIP
@@ -125,26 +129,22 @@ jobs:
           repository: 'godotengine/godot'
           ref: ${{ github.event.inputs.godot_ref }}
 
-      - name: Install Dependencies (SCons & MoltenVK)
+      - name: Install Dependencies
         run: |
-          pip3 install scons
+          pip3 install scons zstandard
           brew install molten-vk
 
-      - name: Compile iOS Release Templates (Device & Simulator)
+      - name: Compile iOS Release Template (Device arm64 only)
         env:
           SCRIPT_AES256_ENCRYPTION_KEY: ${{ secrets.SCRIPT_AES256_ENCRYPTION_KEY }}
         run: |
-          scons platform=ios target=template_release arch=arm64 disable_path_overrides=no production=yes
-          scons platform=ios target=template_release arch=arm64 ios_simulator=yes disable_path_overrides=no production=yes
-          scons platform=ios target=template_release arch=x86_64 ios_simulator=yes disable_path_overrides=no production=yes
-          lipo -create bin/libgodot.ios.template_release.arm64.simulator.a bin/libgodot.ios.template_release.x86_64.simulator.a -output bin/libgodot.ios.template_release.simulator.a
+          scons platform=ios target=template_release arch=arm64 disable_path_overrides=no optimize=speed lto=none
 
       - name: Package iOS Template ZIP
         run: |
           cp -r misc/dist/ios_xcode .
           xcodebuild -create-xcframework \
             -library bin/libgodot.ios.template_release.arm64.a \
-            -library bin/libgodot.ios.template_release.simulator.a \
             -output ios_xcode/libgodot.ios.release.xcframework
           cd ios_xcode && zip -r -q ../ios_template.zip .
 
